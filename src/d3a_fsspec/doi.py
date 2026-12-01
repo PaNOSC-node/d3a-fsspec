@@ -7,6 +7,9 @@ from urllib.parse import urlparse
 import requests
 from fsspec import AbstractFileSystem
 
+METALINK_MIME_TYPE = "application/metalink4+xml"
+CONTENT_NEGOTIATION_HEADERS = {"Accept": METALINK_MIME_TYPE}
+
 
 class D3AFileSystem(AbstractFileSystem):
     protocol = "doi"
@@ -27,14 +30,12 @@ class D3AFileSystem(AbstractFileSystem):
 
     @classmethod
     def get_directories_from_url(cls, dataset_url):
-        accept_str = "application/metalink4+xml"
-        headers = {"Accept": accept_str}
         # send request.
         # TODO: is this good or do we need another step to prepare and possibly parameterize the URL?
-        response = requests.get(dataset_url, headers=headers)
+        response = requests.get(dataset_url, headers=CONTENT_NEGOTIATION_HEADERS)
 
         # check if returned document is a metalink doc
-        if accept_str not in response.headers.get("Content-Type", ""):
+        if METALINK_MIME_TYPE not in response.headers.get("Content-Type", ""):
             raise ValueError("No Metalink available")
 
         # parse XML file and set up namespace
@@ -67,21 +68,20 @@ class D3AFileSystem(AbstractFileSystem):
 
     @staticmethod
     def resolve_identifier(identifier):
-        # possible identifier types
-        candidate_urls = [
-            f"https://doi.org/{identifier}",
-            f"https://hdl.handle.net/{identifier}",
-        ]
+        url = f"https://hdl.handle.net/{identifier}"
+        if identifier.startswith("10."):
+            url = f"https://doi.org/{identifier}"
 
         # if identifier is already a URL, other options need not be checked
         parsed_url = urlparse(identifier)
         if all([parsed_url.scheme, parsed_url.netloc, parsed_url.path]):
-            candidate_urls = [identifier]
+            url = identifier
 
-        for url in candidate_urls:
-            resp = requests.head(url)
-            if resp.ok:
-                return url
+        resp = requests.head(
+            url, allow_redirects=True, headers=CONTENT_NEGOTIATION_HEADERS
+        )
+        if resp.ok:
+            return url
 
         return None
 
