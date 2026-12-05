@@ -2,40 +2,40 @@ import hashlib
 import os
 import tempfile
 import xml.etree.ElementTree as ET
+from urllib.parse import urlparse
 
 import requests
 from fsspec import AbstractFileSystem
 
+METALINK_MIME_TYPE = "application/metalink4+xml"
+CONTENT_NEGOTIATION_HEADERS = {"Accept": METALINK_MIME_TYPE}
 
-class DOIDictFileSystem(AbstractFileSystem):
 
+class D3AFileSystem(AbstractFileSystem):
     protocol = "doi"
 
     def __init__(self, doi=None, cache_dir=None, **kwargs):
         super().__init__(**kwargs)
 
         if not doi:
-            raise ValueError("Please provide a DOI.")
-        if not self.doi_is_valid(doi):
-            raise ValueError("Must provide a valid and resolvable DOI.")
+            raise ValueError("Please provide an identifier.")
 
-        self.root_dir = self.get_directories_from_doi(doi)
+        url = self.resolve_identifier(doi)
+        if url is None:
+            raise ValueError("Must provide a valid and resolvable identifier.")
+
+        self.root_dir = self.get_directories_from_url(url)
         self.cache_dir = cache_dir or os.path.join(tempfile.gettempdir(), "doi_cache")
         os.makedirs(self.cache_dir, exist_ok=True)
 
     @classmethod
-    def get_directories_from_doi(cls, doi):
-        # prepare request to doi.org
-        accept_str = "application/metalink4+xml"
-        headers = {"Accept": accept_str}
+    def get_directories_from_url(cls, dataset_url):
         # send request.
         # TODO: is this good or do we need another step to prepare and possibly parameterize the URL?
-        response = requests.get(
-            f"https://doi.org/{doi}", headers=headers, allow_redirects=True
-        )
+        response = requests.get(dataset_url, headers=CONTENT_NEGOTIATION_HEADERS)
 
         # check if returned document is a metalink doc
-        if accept_str not in response.headers.get("Content-Type", ""):
+        if METALINK_MIME_TYPE not in response.headers.get("Content-Type", ""):
             raise ValueError("No Metalink available")
 
         # parse XML file and set up namespace
@@ -67,10 +67,23 @@ class DOIDictFileSystem(AbstractFileSystem):
         return root_dir
 
     @staticmethod
-    def doi_is_valid(doi):
-        url = f"https://doi.org/{doi}"
-        resp = requests.get(url)
-        return resp.ok
+    def resolve_identifier(identifier):
+        url = f"https://hdl.handle.net/{identifier}"
+        if identifier.startswith("10."):
+            url = f"https://doi.org/{identifier}"
+
+        # if identifier is already a URL, other options need not be checked
+        parsed_url = urlparse(identifier)
+        if all([parsed_url.scheme, parsed_url.netloc, parsed_url.path]):
+            url = identifier
+
+        resp = requests.head(
+            url, allow_redirects=True, headers=CONTENT_NEGOTIATION_HEADERS
+        )
+        if resp.ok:
+            return url
+
+        return None
 
     @staticmethod
     def create_file(dir, name, url):
