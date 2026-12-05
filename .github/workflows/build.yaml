@@ -9,7 +9,7 @@ jobs:
   linting:
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/karpatkey/pylint310
+      image: python:3.12-slim
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -19,6 +19,7 @@ jobs:
         # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#exit-codes-and-error-action-preference
         shell: bash
         run: |
+          pip install black isort flake8
           set -o pipefail
           STATUS=0
           echo "Linting the script"
