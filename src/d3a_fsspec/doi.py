@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 import requests
 from fsspec import AbstractFileSystem
 
+METALINK_NAMESPACE = "urn:ietf:params:xml:ns:metalink"
 METALINK_MIME_TYPE = "application/metalink4+xml"
 CONTENT_NEGOTIATION_HEADERS = {"Accept": METALINK_MIME_TYPE}
 
@@ -40,19 +41,31 @@ class D3AFileSystem(AbstractFileSystem):
 
         # parse XML file and set up namespace
         root_xml = ET.fromstring(response.text)
-        ns = {"ml": root_xml.tag.split("}")[0].strip("{")}
+        ns = {"ml": METALINK_NAMESPACE}
+
+        if root_xml.tag != f"{{{METALINK_NAMESPACE}}}metalink":
+            raise ValueError("Not a Metalink file")
 
         entries = {}
         # get all URLs from doc
-        for elem in root_xml.findall(".//ml:file", namespaces=ns):
+        file_entries = root_xml.findall("ml:file", namespaces=ns)
+        if not file_entries:
+            raise ValueError("No <file> entries found in Metalink file")
+        for elem in file_entries:
             entries[elem.attrib["name"]] = [
-                url.text for url in elem.findall(".//ml:url", namespaces=ns)
+                url.text for url in elem.findall("ml:url", namespaces=ns)
             ]
 
         # now set up hierarchical dict representing the directory structures
         # with filenames after split paths and corresponding URLs to access them
         root_dir = cls.new_dir()
         for file in entries.keys():
+            if (
+                file.startswith(("/", "./", "../"))
+                or file.endswith("/..")
+                or "/../" in file
+            ):
+                raise ValueError(f"Illegal file path '{file}'")
             parts = file.strip("/").split("/")
             current_dir = root_dir
             for i, item in enumerate(parts):
